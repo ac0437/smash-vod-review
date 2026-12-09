@@ -7,22 +7,39 @@ let runningScan = null; // { cancelled, replaced } for the scan in progress
 
 const COMMON_FPS = [24, 25, 30, 48, 50, 60, 120];
 
-// Plays the video at up to 3x speed in a hidden <video> and reads every frame the browser
-// delivers. Calls onProgress(fraction) and, every two seconds, onPartial(readings) so the
-// page can show hits before the scan finishes. Resolves with
-//   { fps, frameCount, left, right, portraits }
-// where left/right are percent readings per frame (null where unread).
-async function scanVideo(url, layout, scan, onProgress, onPartial) {
-  const hidden = document.createElement("video");
-  hidden.muted = true;
-  hidden.playsInline = true;
-  hidden.preload = "auto";
-  hidden.src = url;
+// Plays the video at up to 3x speed in a <video> element and reads every frame the browser
+// delivers. Calls onProgress(fraction), onNote(message or "") when the scan has to wait, and,
+// every two seconds, onPartial(readings) so the page can show hits before the scan finishes.
+// Resolves with
+//   { fps, frameCount, left, right, portraits, unread }
+// where left/right are percent readings per frame (null where unread) and unread lists the
+// stretches of the video, in seconds, that never delivered a frame: [[from, to], ...].
+//
+// Browsers only hand out frames while they are drawing the page, so:
+//  - the scanning video is shown as a small preview in the status box (a video nobody can
+//    see may stop getting frames), and
+//  - when the tab goes to the background the scan pauses, and it resumes when the tab is
+//    back in front. Otherwise the video would keep playing with no frames to read.
+// If frames still stop arriving while the video plays, it steps back to the last frame read
+// and tries again, and gives up with an error after several tries.
+const STALL_AFTER_MS = 2500;
+const MAX_STALL_RETRIES = 5;
+const UNREAD_GAP_S = 3;
+
+async function scanVideo(url, layout, scan, onProgress, onPartial, onNote = () => {}) {
+  const player = document.createElement("video");
+  player.className = "scan-preview";
+  player.muted = true;
+  player.playsInline = true;
+  player.preload = "auto";
+  player.src = url;
+  const slot = document.getElementById("scan-preview-slot");
+  if (slot) slot.appendChild(player);
   await new Promise((resolve, reject) => {
-    hidden.onloadedmetadata = resolve;
-    hidden.onerror = () => reject(new Error("This browser could not decode the video."));
+    player.onloadedmetadata = resolve;
+    player.onerror = () => reject(new Error("This browser could not decode the video."));
   });
-  const duration = hidden.duration;
+  const duration = player.duration;
   const reader = new FrameReader(layout, MODELS);
   const samples = []; // [time, leftPercent, rightPercent]
   const portraits = [[], []]; // fingerprints from several frames, per side
@@ -31,20 +48,28 @@ async function scanVideo(url, layout, scan, onProgress, onPartial) {
   // Playback speed adapts so the reader keeps up: if frames are being skipped it slows
   // down, and if every frame is being read it speeds up.
   let speed = 2;
-  hidden.playbackRate = speed;
+  player.playbackRate = speed;
   let windowStart = performance.now(),
     windowMediaStart = 0,
     framesInWindow = 0,
     lastPartial = performance.now();
 
+  let lastFrameAt = performance.now(), // wall-clock time the last frame arrived
+    stallRetries = 0,
+    pausedInBackground = false,
+    watchdog = null,
+    onVisibility = null;
+
   try {
     await new Promise((resolve, reject) => {
       const onFrame = (now, frameInfo) => {
         if (scan.cancelled) return reject(new Error("cancelled"));
+        lastFrameAt = performance.now();
+        stallRetries = 0;
         const time = frameInfo.mediaTime;
-        const [left, right] = reader.readPercents(hidden);
+        const [left, right] = reader.readPercents(player);
         if (left != null && right != null && portraits[0].length < 15 && samples.length % 9 === 0)
-          reader.readPortraits(hidden).forEach((f, side) => portraits[side].push(f));
+          reader.readPortraits(player).forEach((f, side) => portraits[side].push(f));
         samples.push([time, left, right]);
         framesInWindow++;
         onProgress(time / duration);
@@ -62,31 +87,63 @@ async function scanVideo(url, layout, scan, onProgress, onPartial) {
             framesInWindow / Math.max(1, (time - windowMediaStart) / shortestFrameGap);
           if (delivered < 0.9 && speed > 0.5) speed = Math.max(0.5, speed * 0.75);
           else if (delivered > 0.97 && speed < 3) speed = Math.min(3, speed * 1.15);
-          hidden.playbackRate = speed;
+          player.playbackRate = speed;
           windowStart = performance.now();
           windowMediaStart = time;
           framesInWindow = 0;
         }
-        hidden.requestVideoFrameCallback(onFrame);
+        player.requestVideoFrameCallback(onFrame);
       };
-      hidden.onended = () => resolve();
-      hidden.onerror = () => reject(new Error("Playback failed during the scan."));
-      hidden.requestVideoFrameCallback(onFrame);
-      hidden.play().catch(reject);
-      // a paused hidden video stops delivering frames, so also watch for cancel separately
-      const watch = setInterval(() => {
-        if (scan.cancelled) {
-          clearInterval(watch);
-          reject(new Error("cancelled"));
+
+      // pause while the tab is in the background, resume when it's back in front
+      onVisibility = () => {
+        if (document.hidden && !pausedInBackground) {
+          pausedInBackground = true;
+          player.pause();
+          onNote(
+            "Paused: this tab is in the background. The scan continues when you come back to it.",
+          );
+        } else if (!document.hidden && pausedInBackground) {
+          pausedInBackground = false;
+          lastFrameAt = performance.now();
+          player.play().catch(() => {});
+          onNote("");
         }
-      }, 250);
-      hidden.addEventListener("ended", () => clearInterval(watch));
+      };
+      document.addEventListener("visibilitychange", onVisibility);
+
+      // checks for cancel, and for frames that stopped arriving while the video plays
+      watchdog = setInterval(() => {
+        if (scan.cancelled) return reject(new Error("cancelled"));
+        if (pausedInBackground || player.paused || player.ended) return;
+        if (performance.now() - lastFrameAt < STALL_AFTER_MS) return;
+        stallRetries++;
+        if (stallRetries > MAX_STALL_RETRIES)
+          return reject(
+            new Error(
+              "the browser stopped giving the page video frames. Keep this tab in front and try again",
+            ),
+          );
+        const lastRead = samples.length ? samples[samples.length - 1][0] : 0;
+        player.currentTime = Math.max(0, lastRead - 0.1);
+        player.play().catch(() => {});
+        lastFrameAt = performance.now();
+      }, 500);
+
+      player.onended = () => resolve();
+      player.onerror = () => reject(new Error("Playback failed during the scan."));
+      player.requestVideoFrameCallback(onFrame);
+      player.play().catch(reject);
+      onVisibility(); // the tab may already be in the background
     });
   } finally {
-    hidden.pause();
+    clearInterval(watchdog);
+    if (onVisibility) document.removeEventListener("visibilitychange", onVisibility);
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+    player.remove();
   }
-  hidden.removeAttribute("src");
-  hidden.load();
 
   // the frame interval from the first 200 frames, rounded to a common frame rate
   const gaps = [];
@@ -97,11 +154,22 @@ async function scanVideo(url, layout, scan, onProgress, onPartial) {
   const result = toFrames(samples, gaps.length ? Math.min(...gaps) : 1 / 60, duration);
   return {
     ...result,
+    unread: unreadStretches(samples, duration),
     portraits:
       portraits[0].length >= 3
         ? [medianFingerprint(portraits[0]), medianFingerprint(portraits[1])]
         : null,
   };
+}
+
+// Stretches of the video longer than UNREAD_GAP_S that no frame came from.
+function unreadStretches(samples, duration) {
+  const times = samples.map((s) => s[0]).sort((a, b) => a - b);
+  const edges = [0, ...times, duration];
+  const stretches = [];
+  for (let i = 1; i < edges.length; i++)
+    if (edges[i] - edges[i - 1] > UNREAD_GAP_S) stretches.push([edges[i - 1], edges[i]]);
+  return stretches;
 }
 
 // Places the timed samples into per-frame arrays.
@@ -152,7 +220,9 @@ async function startScan(layout = current.layout) {
 
   setStatus(
     `<b>Reading the damage counters…</b> <span id="scan-progress">0%</span> <button id="scan-cancel">Cancel</button>` +
+      `<span id="scan-note" class="bad-text"></span>` +
       `<div class="progress-bar"><i id="scan-bar"></i></div>` +
+      `<span id="scan-preview-slot"></span>` +
       `<span class="muted">The page is playing your video in the background and reading both percent counters to find every hit. Keep this tab open and visible until it finishes. The video stays on your device.</span>`,
   );
   $("scan-cancel").onclick = () => (scan.cancelled = true);
@@ -200,7 +270,10 @@ async function startScan(layout = current.layout) {
   };
 
   try {
-    const result = await scanVideo(url, layout, scan, showProgress, showPartial);
+    const showNote = (text) => {
+      if (runningScan === scan && $("scan-note")) $("scan-note").textContent = text;
+    };
+    const result = await scanVideo(url, layout, scan, showProgress, showPartial, showNote);
     if (result.portraits) {
       match.portraits = result.portraits;
       recognizePlayers(match);
@@ -222,7 +295,7 @@ async function startScan(layout = current.layout) {
     saveScan(done);
     putMatch(done);
     showMatch(done.id);
-    reportScanDone(done, match, (performance.now() - startedAt) / 1000);
+    reportScanDone(done, match, (performance.now() - startedAt) / 1000, result.unread);
   } catch (err) {
     if (err.message === "cancelled" && scan.replaced) {
       removeMatch(match); // another video was opened
@@ -239,7 +312,7 @@ async function startScan(layout = current.layout) {
         );
     } else {
       setStatus(
-        `The scan failed: ${escapeHtml(err.message || err)}. This browser may not be able to decode the file. <button class="rescan">Try again</button>`,
+        `The scan stopped: ${escapeHtml(err.message || err)}. <button class="rescan">Try again</button>`,
         "bad",
       );
     }
@@ -248,7 +321,7 @@ async function startScan(layout = current.layout) {
   }
 }
 
-function reportScanDone(done, scanned, seconds) {
+function reportScanDone(done, scanned, seconds, unread) {
   const hits = done.events.filter((e) => e.kind === "hit").length;
   const stocks = done.events.filter((e) => e.kind === "stock").length;
   const recognized = [0, 1]
@@ -257,14 +330,23 @@ function reportScanDone(done, scanned, seconds) {
   const unknown = [0, 1]
     .filter((side) => !scanned.recognized[side] && !scanned.namedByUser[side])
     .map((side) => SIDES[side]);
+  const missed = unread.length
+    ? `<b>Part of the video wasn't read</b> (${unread
+        .map(([a, b]) => formatTime(a) + "–" + formatTime(b))
+        .join(
+          ", ",
+        )}), so hits there are missing. This happens when the browser stops drawing the page; keep this tab in front and scan again. `
+    : "";
   setStatus(
-    `<b>Done.</b> Found ${hits} hits and ${stocks} stock losses in ${Math.round(seconds)}s. ` +
+    (unread.length ? "" : "<b>Done.</b> ") +
+      `Found ${hits} hits and ${stocks} stock losses in ${Math.round(seconds)}s. ` +
+      missed +
       (recognized.length ? `From the portraits I ${recognized.join(" and ")}. ` : "") +
       (unknown.length
         ? `I don't know the character on the ${unknown.join(" or ")} yet: type their name in the box above once and the page will recognize that portrait next time. `
         : "") +
       `<button class="rescan">Scan again</button> <button class="open-hud-setup">Set HUD position</button>`,
-    "ok",
+    unread.length ? "bad" : "ok",
   );
   // point at the name boxes that still need a name
   [0, 1]

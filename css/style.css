@@ -194,6 +194,15 @@ textarea {
 .bad-text {
   color: var(--right);
 }
+/* the video being scanned, shown small so the browser keeps delivering its frames */
+.scan-preview {
+  display: block;
+  width: 160px;
+  height: 90px;
+  margin-top: 4px;
+  border-radius: 4px;
+  background: #000;
+}
 
 /* ---------- page layout ---------- */
 .layout {
