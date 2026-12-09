@@ -18,6 +18,9 @@
       <label>Left player <input id="pl0" list="chars" value="Kazuya" /></label>
       <label>Right player <input id="pl1" list="chars" value="Sora" /></label>
       <button id="swap" type="button" title="Swap left and right">Swap sides</button>
+      <button class="hudopen" type="button" title="Point to where the percent counters are">
+        Set HUD position
+      </button>
       <label
         >Match
         <select id="match"></select
@@ -32,6 +35,11 @@
       <div class="left">
         <div class="stage" id="stage">
           <video id="v" controls playsinline></video>
+          <canvas
+            id="hudcanvas"
+            hidden
+            aria-label="Draw a box around each percent counter"
+          ></canvas>
           <div class="drop" id="drop">
             <div>
               Choose the match video from your computer.<br />It stays on your device and is not
@@ -85,6 +93,7 @@
     <script src="js/data/models.js"></script>
     <script src="js/data/face-seeds.js"></script>
     <script src="js/scanner.js"></script>
+    <script src="js/hud.js"></script>
     <script src="js/timeline.js"></script>
     <script src="js/portraits.js"></script>
     <script src="js/app.js"></script>

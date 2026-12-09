@@ -1,8 +1,6 @@
-// ---- character portrait fingerprint (edge map of the HUD portrait), used to recognize who is playing
-const FACEBOX = [
-  [266, 592, 338, 684],
-  [760, 592, 832, 684],
-];
+// Character recognition from the HUD portrait next to each percent.
+// faceFeat turns a portrait crop (positioned by hud.js) into an 18x23 edge fingerprint;
+// recognize compares it with the fingerprints of characters the app already knows.
 const FW = 18,
   FH = 23,
   FACE_MAX = 0.8;

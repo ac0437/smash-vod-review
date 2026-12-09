@@ -385,7 +385,7 @@ function setStatus(html, cls) {
   s.className = "scan " + (cls || "");
   s.innerHTML = html || "";
 }
-async function scanVideo(url, onProgress, ctl, onPartial) {
+async function scanVideo(url, layout, onProgress, ctl, onPartial) {
   const sv = document.createElement("video");
   sv.muted = true;
   sv.playsInline = true;
@@ -396,10 +396,7 @@ async function scanVideo(url, onProgress, ctl, onPartial) {
     sv.onerror = () => rej(new Error("This browser could not decode the video."));
   });
   const dur = sv.duration;
-  const cv = document.createElement("canvas");
-  cv.width = 1280;
-  cv.height = 720;
-  const cx = cv.getContext("2d", { willReadFrequently: true });
+  const reader = new FrameReader(layout, MODELS);
   let procMs = 0,
     lastPartial = performance.now();
   const samples = [],
@@ -410,8 +407,6 @@ async function scanVideo(url, onProgress, ctl, onPartial) {
     wallMedia = 0,
     wallN = 0,
     minDt = 1 / 30;
-  const P1 = HUD.P1,
-    P2 = HUD.P2;
   try {
     await new Promise((res, rej) => {
       const step = (now, meta) => {
@@ -419,17 +414,10 @@ async function scanVideo(url, onProgress, ctl, onPartial) {
           return rej(new Error("cancelled"));
         }
         const tp = performance.now();
-        cx.drawImage(sv, 0, 0, 1280, 720);
-        const a = cx.getImageData(P1[0], P1[1], P1[2] - P1[0], P1[3] - P1[1]);
-        const b = cx.getImageData(P2[0], P2[1], P2[2] - P2[0], P2[3] - P2[1]);
-        const r1 = readPlayer(a.data, a.width, a.height, HUD.XDEC[0], MODELS);
-        const r2 = readPlayer(b.data, b.width, b.height, HUD.XDEC[1], MODELS);
+        const [r1, r2] = reader.readPercents(sv);
+        // fingerprint the portraits on a few frames where both counters are visible
         if (r1 != null && r2 != null && faces[0].length < 15 && samples.length % 9 === 0) {
-          for (let s = 0; s < 2; s++) {
-            const B = FACEBOX[s];
-            const im = cx.getImageData(B[0], B[1], B[2] - B[0], B[3] - B[1]);
-            faces[s].push(faceFeat(im.data, im.width, im.height));
-          }
+          reader.readPortraits(sv).forEach((f, side) => faces[side].push(f));
         }
         samples.push([meta.mediaTime, r1, r2]);
         wallN++;
@@ -557,7 +545,8 @@ function applyRecognition(m) {
     renderStats();
   }
 }
-async function startScan(file, url) {
+async function startScan(file, url, layout = curLayout) {
+  curLayout = layout;
   if (scanning) scanning.cancel = true;
   const ctl = { cancel: false };
   scanning = ctl;
@@ -587,6 +576,7 @@ async function startScan(file, url) {
   try {
     const res = await scanVideo(
       url,
+      layout,
       (p) => {
         $("pbi").style.width = (p * 100).toFixed(1) + "%";
         const el = (performance.now() - t0) / 1000,
@@ -627,6 +617,7 @@ async function startScan(file, url) {
       fps: res.fps,
       players,
       faces: pend.faces || null,
+      layout,
       cacheKey: sig(file, v.duration || 0),
       events: ev.map((e, i) => ({
         id: i,
@@ -643,6 +634,7 @@ async function startScan(file, url) {
       JSON.stringify({
         players,
         faces: m.faces,
+        layout,
         fps: res.fps,
         frames: res.frames,
         events: m.events.map(({ n, kind, p, a, b, final }) => ({ n, kind, p, a, b, final })),
@@ -670,7 +662,7 @@ async function startScan(file, url) {
         (unk.length
           ? `I don't know the character on the ${unk.join(" or ")} yet: type their name in the box above once and the page will recognize that portrait next time. `
           : "") +
-        `<button id="rescan">Scan again</button>`,
+        `<button id="rescan">Scan again</button> <button class="hudopen">Set HUD position</button>`,
       "ok",
     );
     for (const i of [0, 1]) {
@@ -709,7 +701,8 @@ async function startScan(file, url) {
 
 // ---------- loading a video ----------
 let curFile = null,
-  curUrl = null;
+  curUrl = null,
+  curLayout = null; // where the percent counters are in the current video (see hud.js)
 function load(f) {
   if (!f) return;
   if (scanning) {
@@ -717,6 +710,8 @@ function load(f) {
     scanning.superseded = true;
     scanning = null;
   }
+  if (hud) closeHudSetup();
+  curLayout = null;
   curFile = f;
   if (curUrl) URL.revokeObjectURL(curUrl);
   curUrl = URL.createObjectURL(f);
@@ -752,16 +747,18 @@ v.addEventListener("loadedmetadata", () => {
         fps: c.fps,
         players: c.players,
         faces: c.faces || null,
+        layout: c.layout || null,
         cacheKey: ck,
         events: c.events.map((e, i) => ({ id: i, ...e })),
       };
+      curLayout = c.layout || defaultLayout(v.videoWidth, v.videoHeight);
       const ex = BUNDLE.matches.findIndex((x) => x.key === key);
       if (ex >= 0) BUNDLE.matches[ex] = mm;
       else BUNDLE.matches.push(mm);
       setMatchOptions();
       pick(key);
       setStatus(
-        `Loaded the saved scan of this video from this browser. <button id="rescan">Scan again</button>`,
+        `Loaded the saved scan of this video from this browser. <button id="rescan">Scan again</button> <button class="hudopen">Set HUD position</button>`,
         "ok",
       );
       $("rescan").onclick = () => startScan(curFile, curUrl);
@@ -769,7 +766,207 @@ v.addEventListener("loadedmetadata", () => {
     } catch (e) {}
   }
   drawTrack();
-  startScan(curFile, curUrl);
+  findLayoutThenScan(curFile, curUrl);
+});
+
+// ---------- finding the HUD ----------
+// Tries the last layout used on a video of this size, then the standard layout scaled to
+// this video. If neither reads the counters, opens HUD setup so the user can point to them.
+async function findLayoutThenScan(file, url) {
+  const w = v.videoWidth,
+    h = v.videoHeight;
+  const candidates = [];
+  try {
+    const last = JSON.parse(lsGet("vod-hud-last") || "null");
+    if (last && last.width === w && last.height === h) candidates.push(last.layout);
+  } catch (e) {}
+  candidates.push(defaultLayout(w, h));
+  setStatus(`<b>Looking for the percent counters…</b>`);
+  for (const layout of candidates) {
+    let check;
+    try {
+      check = await checkLayout(url, layout, MODELS);
+    } catch (e) {
+      setStatus(`The video could not be read: ${esc(e.message)}`, "bad");
+      return;
+    }
+    if (file !== curFile) return; // another video was opened meanwhile
+    if (check.ok) return startScan(file, url, layout);
+  }
+  curLayout = defaultLayout(w, h);
+  openHudSetup(
+    "I couldn't find the percent counters in this video, so the HUD may be in a different spot or size.",
+  );
+}
+
+// ---------- HUD setup: the user draws a box around each percent ----------
+const hudCanvas = $("hudcanvas");
+let hud = null; // { frame, anchors, values, notes, drag, fit }
+
+function openHudSetup(reason = "") {
+  if (!v.src || !v.videoWidth) {
+    $("drop").hidden = false;
+    return;
+  }
+  if (scanning) {
+    scanning.cancel = true;
+    scanning = null;
+  }
+  v.pause();
+  const start = curLayout || defaultLayout(v.videoWidth, v.videoHeight);
+  hud = { anchors: start.slice(), values: [null, null], notes: ["", ""], drag: null, reason };
+  hudCanvas.hidden = false;
+  grabHudFrame();
+}
+
+function closeHudSetup() {
+  hud = null;
+  hudCanvas.hidden = true;
+}
+
+function grabHudFrame() {
+  hud.frame = grabFrame(v);
+  const reader = new FrameReader(hud.anchors, MODELS);
+  hud.values = reader.readPercents(hud.frame);
+  drawHud();
+  hudPanel();
+}
+
+function hudPanel() {
+  const line = (side) => {
+    const v = hud.values[side];
+    if (hud.notes[side]) return `<span class="bad-t">${hud.notes[side]}</span>`;
+    return v != null
+      ? `reads <b>${v.toFixed(1)}%</b>`
+      : `<span class="bad-t">can't read a number here</span>`;
+  };
+  const ready = hud.values[0] != null && hud.values[1] != null;
+  setStatus(
+    `<div class="hudhelp"><b>Set HUD position.</b> ${hud.reason ? esc(hud.reason) + " " : ""}` +
+      `Pick a frame where both percents are visible and not flashing, then drag a box around each player's percent number, including the % sign. The box can be rough; it snaps to the digits.</div>` +
+      `<div class="hudsides"><span>Left: ${line(0)}</span><span>Right: ${line(1)}</span></div>` +
+      `<div class="hudbtns"><button id="hudback">&#8592; 1s</button><button id="hudfwd">1s &#8594;</button>` +
+      `<button id="hudreset">Use standard position</button>` +
+      `<button id="hudgo" class="primary" ${ready ? "" : "disabled"}>Scan with these positions</button>` +
+      `<button id="hudcancel">Cancel</button></div>`,
+  );
+  $("hudback").onclick = () => seekHud(-1);
+  $("hudfwd").onclick = () => seekHud(1);
+  $("hudreset").onclick = () => {
+    hud.anchors = defaultLayout(v.videoWidth, v.videoHeight);
+    hud.notes = ["", ""];
+    grabHudFrame();
+  };
+  $("hudcancel").onclick = () => {
+    closeHudSetup();
+    setStatus('HUD setup closed. <button class="hudopen">Set HUD position</button>');
+  };
+  $("hudgo").onclick = () => {
+    const layout = hud.anchors.map((a) => ({ ...a }));
+    lsSet("vod-hud-last", JSON.stringify({ width: v.videoWidth, height: v.videoHeight, layout }));
+    closeHudSetup();
+    startScan(curFile, curUrl, layout);
+  };
+}
+
+function seekHud(seconds) {
+  v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds));
+  v.addEventListener("seeked", () => hud && grabHudFrame(), { once: true });
+}
+
+// Fits the frame inside the canvas (like object-fit: contain) and draws the current boxes.
+function drawHud() {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = hudCanvas.clientWidth,
+    ch = hudCanvas.clientHeight;
+  hudCanvas.width = Math.round(cw * dpr);
+  hudCanvas.height = Math.round(ch * dpr);
+  const ctx = hudCanvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, cw, ch);
+  const f = hud.frame,
+    sc = Math.min(cw / f.width, ch / f.height);
+  const fit = { sc, ox: (cw - f.width * sc) / 2, oy: (ch - f.height * sc) / 2 };
+  hud.fit = fit;
+  ctx.drawImage(f, fit.ox, fit.oy, f.width * sc, f.height * sc);
+  const box = (r, color, dash) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash(dash ? [5, 4] : []);
+    ctx.strokeRect(fit.ox + r.x * sc, fit.oy + r.y * sc, r.w * sc, r.h * sc);
+    ctx.restore();
+  };
+  hud.anchors.forEach((a, side) => {
+    if (!a) return;
+    const good = hud.values[side] != null;
+    box(readingRect(side, a), good ? "#3ddc84" : "#ff5c5c");
+    box(portraitRect(a), good ? "#3ddc84" : "#ff5c5c", true);
+    const r = readingRect(side, a);
+    ctx.font = "600 13px system-ui, sans-serif";
+    ctx.fillStyle = good ? "#3ddc84" : "#ff5c5c";
+    ctx.fillText(
+      (side ? "Right" : "Left") + (good ? ": " + hud.values[side].toFixed(1) + "%" : ": not read"),
+      fit.ox + r.x * sc,
+      fit.oy + r.y * sc - 6,
+    );
+  });
+  if (hud.drag) box(hud.drag, "#ffd23f", false);
+}
+
+// pointer position -> video pixel coordinates
+function hudPoint(e) {
+  const b = hudCanvas.getBoundingClientRect(),
+    fit = hud.fit;
+  return {
+    x: Math.max(0, Math.min(hud.frame.width, (e.clientX - b.left - fit.ox) / fit.sc)),
+    y: Math.max(0, Math.min(hud.frame.height, (e.clientY - b.top - fit.oy) / fit.sc)),
+  };
+}
+hudCanvas.addEventListener("pointerdown", (e) => {
+  if (!hud) return;
+  hudCanvas.setPointerCapture(e.pointerId);
+  const p = hudPoint(e);
+  hud.dragStart = p;
+  hud.drag = { x: p.x, y: p.y, w: 0, h: 0 };
+});
+hudCanvas.addEventListener("pointermove", (e) => {
+  if (!hud || !hud.dragStart) return;
+  const p = hudPoint(e),
+    s = hud.dragStart;
+  hud.drag = {
+    x: Math.min(s.x, p.x),
+    y: Math.min(s.y, p.y),
+    w: Math.abs(p.x - s.x),
+    h: Math.abs(p.y - s.y),
+  };
+  drawHud();
+});
+hudCanvas.addEventListener("pointerup", (e) => {
+  if (!hud || !hud.dragStart) return;
+  const box = hud.drag;
+  hud.dragStart = null;
+  hud.drag = null;
+  if (!box || box.w < 6 || box.h < 6) return drawHud();
+  const side = box.x + box.w / 2 < hud.frame.width / 2 ? 0 : 1;
+  const snap = snapToCounter(hud.frame, box, side, MODELS);
+  if (snap && snap.value != null) {
+    hud.anchors[side] = snap.anchor;
+    hud.anchors = refineScale(hud.anchors);
+    hud.values = new FrameReader(hud.anchors, MODELS).readPercents(hud.frame);
+    hud.notes[side] = "";
+  } else {
+    hud.notes[side] = snap
+      ? "found the counter but couldn't read it; try a frame where it isn't flashing"
+      : "no percent found in that box; draw it around just the number and % sign";
+  }
+  drawHud();
+  hudPanel();
+});
+window.addEventListener("resize", () => hud && drawHud());
+document.addEventListener("click", (e) => {
+  if (e.target.closest && e.target.closest(".hudopen")) openHudSetup();
 });
 $("file").addEventListener("change", (e) => {
   const f = e.target.files[0];

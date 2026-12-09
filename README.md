@@ -14,13 +14,25 @@ Everything runs in your browser. The video is never uploaded anywhere.
 
 Open the GitHub Pages link for this repo, or serve the folder with any static file server. Click **Open video**, choose a match recording, and keep the tab visible while it scans. A scan takes roughly as long as the video.
 
+### If the HUD is somewhere else
+
+The app first looks for the percent counters where they sit in a normal full-screen recording, scaled to your video's size, so 720p and 1080p captures work without any setup. If it can't find them (for example, the game is shown smaller inside a stream layout), it opens **Set HUD position**:
+
+1. Use the ← 1s / 1s → buttons to find a frame where both percents are visible and not flashing.
+2. Drag a rough box around each player's percent number, including the % sign. The box snaps to the digits and shows the number it reads.
+3. Click **Scan with these positions**.
+
+The app remembers the position for the next video of the same size. You can open **Set HUD position** any time to check or change it.
+
+### Characters
+
 Characters are recognized from their HUD portrait. The app knows Sora and Kazuya out of the box. For any other character, type the name once in the player box and the app remembers that portrait in your browser for future scans.
 
 Scans, player names and move tags are saved in your browser's local storage, so they stay in that browser only.
 
 ## Limits
 
-- Built for 1v1 matches recorded at 1280×720 with the standard Ultimate HUD. Other resolutions, team battles, or overlays that cover the HUD won't read correctly.
+- Built for 1v1 matches with the standard Ultimate HUD. Any resolution or HUD position works, but team battles, or overlays that cover the counters, won't read correctly. Very small HUDs (well under 720p size) read less reliably.
 - A "hit" is a visible step in the percent counter. Several hits hidden by the damage flash count as one, so hit counts run low. Damage totals are exact.
 - Hits are detected when the percent changes, roughly 16–27 frames after the hit lands. The "Detection delay" setting shifts the timestamps back.
 - If the computer drops frames during the scan, a few small hits can merge.
@@ -29,6 +41,7 @@ Scans, player names and move tags are saved in your browser's local storage, so 
 
 | File | What it does |
 | --- | --- |
+| `js/hud.js` | Where the counters are: the standard layout, snapping a drawn box to the digits, and checking a layout before a scan |
 | `js/scanner.js` | Finds the percent digits by their dark outline and matches each one against trained glyph shapes |
 | `js/timeline.js` | Cleans the per-frame readings into hits, stock losses and the game end |
 | `js/portraits.js` | Fingerprints the HUD portraits to recognize characters |

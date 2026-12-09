@@ -1,5 +1,9 @@
-// ---- HUD digit scanner (port of hud.py / read_clip3.py). Input: RGBA pixels of a 1280x720 frame region.
-const HUD = { P1: [305, 598, 480, 672], P2: [840, 598, 975, 672], XDEC: [130, 90] };
+// Digit reader for the percent counters (a port of tools/python/hud.py and read_clip3.py).
+//
+// Input is the RGBA pixels of one player's reading area, already scaled to the 720p
+// reference size by hud.js. The digits are found as bright or warm-colored shapes with a
+// dark outline (toMasks + components), then each shape is matched against trained digit
+// shapes (nearest). readPlayer puts the whole number and the decimal digit together.
 function prepModels(M) {
   const o = {};
   for (const k of ["big", "dec"]) {
