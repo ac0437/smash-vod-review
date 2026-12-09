@@ -61,6 +61,7 @@ function showMatch(id) {
   app.match = match;
   app.tags = loadTags(match);
   app.currentEventId = null;
+  $("tags-output").hidden = true; // an export from another match
   $("match-picker").value = id;
   $("left-name").value = match.players[0];
   $("right-name").value = match.players[1];
