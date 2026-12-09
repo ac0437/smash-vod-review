@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smash VOD Hit Review</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<h1>Smash VOD Hit Review</h1>
+<p class="sub">Choose a match video. The page scans the percent counters, finds every hit and stock loss, and builds the stats. Click a hit to jump to it, then tag the move.</p>
+<div class="names">
+  <label class="btn" for="file2">Open video</label><input id="file2" type="file" accept="video/*" hidden>
+  <label>Left player <input id="pl0" list="chars" value="Kazuya"></label>
+  <label>Right player <input id="pl1" list="chars" value="Sora"></label>
+  <button id="swap" type="button" title="Swap left and right">Swap sides</button>
+  <label>Match <select id="match"></select></label>
+</div>
+<datalist id="chars"><option value="Kazuya"><option value="Sora"></datalist>
+<div class="scan" id="scan" hidden></div>
+<div class="wrap">
+  <div class="left">
+    <div class="stage" id="stage">
+      <video id="v" controls playsinline></video>
+      <div class="drop" id="drop">
+        <div>Choose the match video from your computer.<br>It stays on your device and is not uploaded. The scan starts on its own.</div>
+        <label class="btn" for="file">Choose video file</label>
+        <input id="file" type="file" accept="video/*" hidden>
+        <div style="font-size:12px;opacity:.8">or drop it here</div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="ctrl">
+        <button id="back1" title="Back one frame (,)">&lt; frame</button>
+        <button id="fwd1" title="Forward one frame (.)">frame &gt;</button>
+        <button data-rate="0.25">0.25×</button><button data-rate="0.5">0.5×</button><button data-rate="1" class="on">1×</button>
+        <button id="prev" title="Previous hit ([)">&#8592; hit</button><button id="next" title="Next hit (])">hit &#8594;</button>
+        <span class="t" id="clock">0:00.00</span>
+      </div>
+      <div class="ctrl" style="padding-top:0">
+        <label>Lead-in (s) <input type="number" id="lead" value="1" min="0" max="5" step="0.5"></label>
+        <label title="The HUD percent is read about this many frames after the hit lands">Detection delay (frames) <input type="number" id="off" value="27" min="0" max="90"></label>
+      </div>
+      <div class="track" id="track"><div class="bar"></div><div class="ph" id="ph"></div></div>
+      <div class="legend" id="legend"></div>
+      <div class="hint"><kbd>space</kbd> play/pause &nbsp; <kbd>,</kbd> <kbd>.</kbd> step a frame &nbsp; <kbd>[</kbd> <kbd>]</kbd> previous / next hit</div>
+    </div>
+  </div>
+  <div class="right">
+    <div class="panel tools">
+      <span class="n" id="count"></span>
+      <button id="copy">Copy my labels</button>
+    </div>
+    <textarea id="out" hidden readonly aria-label="Exported labels"></textarea>
+    <div class="panel stats" id="stats"></div>
+    <div class="panel list" id="list"></div>
+  </div>
+</div>
+<script src="js/data/moves.js"></script>
+<script src="js/data/models.js"></script>
+<script src="js/data/face-seeds.js"></script>
+<script src="js/scanner.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/portraits.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
