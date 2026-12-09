@@ -76,7 +76,7 @@ class FrameReader {
       ctx.drawImage(source, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
       const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const decimalX = canvas.width + REF.decimalLeft;
-      return readPlayer(img.data, img.width, img.height, decimalX, this.models);
+      return readPercent(img.data, img.width, img.height, decimalX, this.models);
     });
   }
 
@@ -87,7 +87,7 @@ class FrameReader {
       const { ctx, canvas } = this.portraits[side];
       ctx.drawImage(source, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
       const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      return faceFeat(img.data, img.width, img.height);
+      return portraitFingerprint(img.data, img.width, img.height);
     });
   }
 }
@@ -123,21 +123,23 @@ function snapToCounter(frame, box, side, models) {
     const w = Math.round(crop.w / s),
       h = Math.round(crop.h / s);
     if (w < 20 || h < 20 || w * h > 1500000) continue;
-    const { canvas, ctx } = makeCanvas(w, h);
+    const { ctx } = makeCanvas(w, h);
     ctx.drawImage(frame, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h);
     const img = ctx.getImageData(0, 0, w, h);
-    const { fill, dd } = toMasks(img.data, w, h);
-    const comps = components(fill, dd, w, h);
-    const bigs = comps.filter((c) => c.h >= 36 && c.h <= 50 && c.w <= 40);
-    const decimals = comps.filter((c) => c.h >= 13 && c.h <= 20 && c.w <= 16);
+    const { fill, outline } = findDigitMasks(img.data, w, h);
+    const shapes = findOutlinedShapes(fill, outline, w, h);
+    const bigs = shapes.filter((c) => c.height >= 36 && c.height <= 50 && c.width <= 40);
+    const decimals = shapes.filter((c) => c.height >= 13 && c.height <= 20 && c.width <= 16);
     for (const d of decimals) {
       for (const b of bigs) {
-        const gap = d.x - (b.x + b.w);
+        const gap = d.x - (b.x + b.width);
         const drop = d.y - b.y;
         if (Math.abs(gap - REF.bigGapToDecimal) > 4) continue;
         if (Math.abs(drop - (REF.decimalTop - REF.bigTop)) > 4) continue;
         const score =
-          Math.abs(b.h - REF.bigHeight) + Math.abs(d.h - REF.decimalHeight) + Math.abs(drop - 27);
+          Math.abs(b.height - REF.bigHeight) +
+          Math.abs(d.height - REF.decimalHeight) +
+          Math.abs(drop - (REF.decimalTop - REF.bigTop));
         if (best && score >= best.score) continue;
         best = {
           score,

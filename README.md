@@ -39,14 +39,32 @@ Scans, player names and move tags are saved in your browser's local storage, so 
 
 ## How it works
 
+The scripts load in this order (see the bottom of `index.html`). Each one starts with a comment explaining what it does.
+
+**Reading the video**
+
 | File | What it does |
 | --- | --- |
+| `js/scanner.js` | Reads one percent counter: finds digit shapes by their dark outline and matches each against trained digit shapes |
+| `js/portraits.js` | Fingerprints a HUD portrait and recognizes the character |
 | `js/hud.js` | Where the counters are: the standard layout, snapping a drawn box to the digits, and checking a layout before a scan |
-| `js/scanner.js` | Finds the percent digits by their dark outline and matches each one against trained glyph shapes |
-| `js/timeline.js` | Cleans the per-frame readings into hits, stock losses and the game end |
-| `js/portraits.js` | Fingerprints the HUD portraits to recognize characters |
-| `js/app.js` | Player, hit list, stats, and the scan loop (plays the video in a hidden element and reads each frame) |
-| `js/data/` | Trained digit shapes, known portraits, and move names from the frame data sheet |
+| `js/timeline.js` | Turns per-frame readings into hits, stock losses and the game end, repairing misread digits |
+
+**The page**
+
+| File | What it does |
+| --- | --- |
+| `js/storage.js` | Saved scans, move tags, named portraits and the last HUD position, in the browser's local storage |
+| `js/review.js` | Shows a match: hit list, timeline, stats and playback |
+| `js/scan.js` | Scans a whole video, showing hits as they're found |
+| `js/hud-setup.js` | The "Set HUD position" screen |
+| `js/main.js` | Connects the buttons and keyboard shortcuts, and starts the app |
+
+**Data and tools**
+
+| Path | What it is |
+| --- | --- |
+| `js/data/` | Trained digit shapes, built-in portraits, and move names from the frame data sheet |
 | `tools/python/` | The original Python reader and the scripts used to train the digit shapes (OpenCV, Tesseract) |
 
 There is no build step. Any static file host works.

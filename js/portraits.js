@@ -1,91 +1,116 @@
-// Character recognition from the HUD portrait next to each percent.
-// faceFeat turns a portrait crop (positioned by hud.js) into an 18x23 edge fingerprint;
-// recognize compares it with the fingerprints of characters the app already knows.
-const FW = 18,
-  FH = 23,
-  FACE_MAX = 0.8;
-function faceFeat(rgba, w, h) {
-  const g = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++)
-    g[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
-  const P = (x, y) => {
+// Character recognition from the HUD portrait next to each percent counter.
+//
+// portraitFingerprint turns a portrait crop (positioned by hud.js) into a small "edge map":
+// how strongly the brightness changes at each point, shrunk to 18x23 and normalized. Edges
+// stay the same when the portrait's background color or the video's brightness changes, so
+// the same character gives nearly the same fingerprint in every video.
+// recognizeCharacter compares a fingerprint with the ones the app already knows.
+
+const FINGERPRINT_W = 18,
+  FINGERPRINT_H = 23;
+// Same character: about 0.4 apart. Different characters: about 1.3. Anything above this
+// counts as unknown.
+const MAX_MATCH_DISTANCE = 0.8;
+
+function portraitFingerprint(rgba, width, height) {
+  // brightness of each pixel
+  const gray = new Float32Array(width * height);
+  for (let i = 0; i < width * height; i++)
+    gray[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+  // reads past the border are mirrored back inside, as OpenCV does
+  const at = (x, y) => {
     if (x < 0) x = -x;
-    if (x >= w) x = 2 * w - 2 - x;
+    if (x >= width) x = 2 * width - 2 - x;
     if (y < 0) y = -y;
-    if (y >= h) y = 2 * h - 2 - y;
-    return g[y * w + x];
+    if (y >= height) y = 2 * height - 2 - y;
+    return gray[y * width + x];
   };
-  const m = new Float32Array(w * h);
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const gx =
-        P(x + 1, y - 1) +
-        2 * P(x + 1, y) +
-        P(x + 1, y + 1) -
-        (P(x - 1, y - 1) + 2 * P(x - 1, y) + P(x - 1, y + 1));
-      const gy =
-        P(x - 1, y + 1) +
-        2 * P(x, y + 1) +
-        P(x + 1, y + 1) -
-        (P(x - 1, y - 1) + 2 * P(x, y - 1) + P(x + 1, y - 1));
-      m[y * w + x] = Math.sqrt(gx * gx + gy * gy);
+
+  // edge strength (Sobel filter)
+  const edges = new Float32Array(width * height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const dx =
+        at(x + 1, y - 1) +
+        2 * at(x + 1, y) +
+        at(x + 1, y + 1) -
+        (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+      const dy =
+        at(x - 1, y + 1) +
+        2 * at(x, y + 1) +
+        at(x + 1, y + 1) -
+        (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+      edges[y * width + x] = Math.sqrt(dx * dx + dy * dy);
     }
-  const t = new Float32Array(FW * FH),
-    sx = w / FW,
-    sy = h / FH;
-  for (let Y = 0; Y < FH; Y++)
-    for (let X = 0; X < FW; X++) {
-      let s = 0,
-        ws = 0;
-      const ax = X * sx,
-        bx = (X + 1) * sx,
-        ay = Y * sy,
-        by = (Y + 1) * sy;
-      for (let y = Math.floor(ay); y < Math.ceil(by) && y < h; y++) {
-        const oy = Math.min(by, y + 1) - Math.max(ay, y);
-        for (let x = Math.floor(ax); x < Math.ceil(bx) && x < w; x++) {
-          const o = (Math.min(bx, x + 1) - Math.max(ax, x)) * oy;
-          s += m[y * w + x] * o;
-          ws += o;
+
+  // shrink to fingerprint size, averaging over areas
+  const out = new Float32Array(FINGERPRINT_W * FINGERPRINT_H);
+  const cellW = width / FINGERPRINT_W,
+    cellH = height / FINGERPRINT_H;
+  for (let cy = 0; cy < FINGERPRINT_H; cy++)
+    for (let cx = 0; cx < FINGERPRINT_W; cx++) {
+      const x0 = cx * cellW,
+        x1 = (cx + 1) * cellW,
+        y0 = cy * cellH,
+        y1 = (cy + 1) * cellH;
+      let sum = 0,
+        weight = 0;
+      for (let y = Math.floor(y0); y < Math.ceil(y1) && y < height; y++) {
+        const overlapY = Math.min(y1, y + 1) - Math.max(y0, y);
+        for (let x = Math.floor(x0); x < Math.ceil(x1) && x < width; x++) {
+          const overlap = (Math.min(x1, x + 1) - Math.max(x0, x)) * overlapY;
+          sum += edges[y * width + x] * overlap;
+          weight += overlap;
         }
       }
-      t[Y * FW + X] = s / ws;
+      out[cy * FINGERPRINT_W + cx] = sum / weight;
     }
-  let mu = 0;
-  for (const x of t) mu += x;
-  mu /= t.length;
-  let sd = 0;
-  for (const x of t) sd += (x - mu) * (x - mu);
-  sd = Math.sqrt(sd / t.length) + 1e-6;
-  for (let i = 0; i < t.length; i++) t[i] = (t[i] - mu) / sd;
-  return t;
+
+  // normalize to mean 0 and standard deviation 1
+  let mean = 0;
+  for (const v of out) mean += v;
+  mean /= out.length;
+  let variance = 0;
+  for (const v of out) variance += (v - mean) * (v - mean);
+  const spread = Math.sqrt(variance / out.length) + 1e-6;
+  for (let i = 0; i < out.length; i++) out[i] = (out[i] - mean) / spread;
+  return out;
 }
-function faceDist(a, b) {
-  let s = 0;
+
+// Root-mean-square difference between two fingerprints.
+function fingerprintDistance(a, b) {
+  let sum = 0;
   for (let i = 0; i < a.length; i++) {
     const d = a[i] - b[i];
-    s += d * d;
+    sum += d * d;
   }
-  return Math.sqrt(s / a.length);
+  return Math.sqrt(sum / a.length);
 }
-function faceMedian(list) {
-  const n = list[0].length,
-    out = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const v = list.map((f) => f[i]).sort((x, y) => x - y);
-    out[i] = v[v.length >> 1];
+
+// Combines fingerprints taken on several frames, value by value, so one frame with a
+// character or an effect in front of the portrait doesn't spoil the result.
+function medianFingerprint(list) {
+  const size = list[0].length,
+    out = new Array(size);
+  for (let i = 0; i < size; i++) {
+    const values = list.map((f) => f[i]).sort((x, y) => x - y);
+    out[i] = values[values.length >> 1];
   }
   return out;
 }
-function recognize(f, known) {
+
+// known: [{ name, f }] where f is a fingerprint. Returns { name, distance } or null.
+function recognizeCharacter(fingerprint, known) {
   let best = null,
-    bd = 1e9;
+    bestDistance = Infinity;
   for (const k of known) {
-    const d = faceDist(f, k.f);
-    if (d < bd) {
-      bd = d;
+    const d = fingerprintDistance(fingerprint, k.f);
+    if (d < bestDistance) {
+      bestDistance = d;
       best = k;
     }
   }
-  return best && bd <= FACE_MAX ? { name: best.name, d: bd } : null;
+  return best && bestDistance <= MAX_MATCH_DISTANCE
+    ? { name: best.name, distance: bestDistance }
+    : null;
 }
