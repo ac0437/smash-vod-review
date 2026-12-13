@@ -22,6 +22,8 @@ const COMMON_FPS = [24, 25, 30, 48, 50, 60, 120];
 //    back in front. Otherwise the video would keep playing with no frames to read.
 // If frames still stop arriving while the video plays, it steps back to the last frame read
 // and tries again, and gives up with an error after several tries.
+const MIN_SPEED = 0.5;
+const MAX_SPEED = 4;
 const STALL_AFTER_MS = 2500;
 const MAX_STALL_RETRIES = 5;
 const UNREAD_GAP_S = 3;
@@ -45,8 +47,9 @@ async function scanVideo(url, layout, scan, onProgress, onPartial, onNote = () =
   const portraits = [[], []]; // fingerprints from several frames, per side
   let shortestFrameGap = 1 / 30; // the video's frame interval, learned as frames arrive
 
-  // Playback speed adapts so the reader keeps up: if frames are being skipped it slows
-  // down, and if every frame is being read it speeds up.
+  // Playback speed adapts so every frame gets read: some hits show on the counter for only
+  // two or three frames. Browsers hand out at most one frame per screen refresh, so a 60 fps
+  // video scans at about 1x on a 60 Hz screen and 2x on a 120 Hz one.
   let speed = 2;
   player.playbackRate = speed;
   let windowStart = performance.now(),
@@ -83,10 +86,10 @@ async function scanVideo(url, layout, scan, onProgress, onPartial, onNote = () =
           onPartial(toFrames(samples, shortestFrameGap, duration), portraits);
         }
         if (performance.now() - windowStart > 1500 && samples.length > 20) {
-          const delivered =
-            framesInWindow / Math.max(1, (time - windowMediaStart) / shortestFrameGap);
-          if (delivered < 0.9 && speed > 0.5) speed = Math.max(0.5, speed * 0.75);
-          else if (delivered > 0.97 && speed < 3) speed = Math.min(3, speed * 1.15);
+          const readsPerSecond = framesInWindow / Math.max(0.001, time - windowMediaStart);
+          const target = 0.95 / shortestFrameGap; // nearly every frame
+          if (readsPerSecond < target) speed = Math.max(MIN_SPEED, speed * 0.75);
+          else if (readsPerSecond > target * 1.2) speed = Math.min(MAX_SPEED, speed * 1.15);
           player.playbackRate = speed;
           windowStart = performance.now();
           windowMediaStart = time;

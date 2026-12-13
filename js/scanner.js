@@ -44,27 +44,31 @@ function findDigitMasks(rgba, width, height) {
   const count = width * height;
   const fill = new Uint8Array(count);
   const dark = new Uint8Array(count);
-  for (let i = 0; i < count; i++) {
-    const r = rgba[i * 4],
-      g = rgba[i * 4 + 1],
-      b = rgba[i * 4 + 2];
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    const chroma = max - min;
-    const value = max;
-    const saturation = max ? Math.round((255 * chroma) / max) : 0;
-    let hue = 0;
-    if (chroma) {
-      if (max === r) hue = (60 * (g - b)) / chroma;
-      else if (max === g) hue = 120 + (60 * (b - r)) / chroma;
-      else hue = 240 + (60 * (r - g)) / chroma;
-      if (hue < 0) hue += 360;
-      hue = Math.round(hue / 2);
+  for (let i = 0, p = 0; i < count; i++, p += 4) {
+    const r = rgba[p],
+      g = rgba[p + 1],
+      b = rgba[p + 2];
+    const max = r > g ? (r > b ? r : b) : g > b ? g : b;
+    if (max < 70) {
+      dark[i] = 1; // too dark to be fill
+      continue;
     }
-    const isWhite = saturation < 90 && value > 215;
-    const isWarm = (hue < 40 || hue > 160) && saturation >= 90 && value > 140;
-    fill[i] = isWhite || isWarm ? 1 : 0;
-    dark[i] = value < 70 ? 1 : 0;
+    if (max <= 140) continue; // neither fill nor outline
+    const min = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const chroma = max - min;
+    const saturation = ((255 * chroma) / max + 0.5) | 0; // Math.round for positive numbers
+    if (saturation < 90) {
+      if (max > 215) fill[i] = 1; // near-white
+      continue;
+    }
+    // saturated and bright: fill if the hue is red, orange or yellow
+    let hue;
+    if (max === r) hue = (60 * (g - b)) / chroma;
+    else if (max === g) hue = 120 + (60 * (b - r)) / chroma;
+    else hue = 240 + (60 * (r - g)) / chroma;
+    if (hue < 0) hue += 360;
+    hue = Math.round(hue / 2);
+    if (hue < 40 || hue > 160) fill[i] = 1;
   }
   return { fill, outline: grow3x3(dark, width, height) };
 }
@@ -102,31 +106,17 @@ function findOutlinedShapes(fill, outline, width, height) {
   const shapeId = new Int32Array(count); // which shape each pixel belongs to (0 = none yet)
   const borderSeen = new Int32Array(count); // last shape that counted this pixel as border
   const stack = new Int32Array(count);
+  const members = new Int32Array(count); // pixels of the shape being built
   const shapes = [];
   let id = 0;
-
-  // visits the 8 neighbors of pixel p that lie inside the image
-  const forEachNeighbor = (p, visit) => {
-    const y = (p / width) | 0,
-      x = p - y * width;
-    for (let dy = -1; dy <= 1; dy++) {
-      const ny = y + dy;
-      if (ny < 0 || ny >= height) continue;
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx;
-        if (nx < 0 || nx >= width) continue;
-        visit(ny * width + nx);
-      }
-    }
-  };
 
   for (let start = 0; start < count; start++) {
     if (!fill[start] || shapeId[start]) continue;
 
-    // flood-fill one shape
+    // flood-fill one shape through its 8 neighbors
     id++;
-    const members = [];
-    let top = 0;
+    let size = 0,
+      top = 0;
     stack[top++] = start;
     shapeId[start] = id;
     let minX = width,
@@ -135,48 +125,61 @@ function findOutlinedShapes(fill, outline, width, height) {
       maxY = 0;
     while (top) {
       const p = stack[--top];
-      members.push(p);
+      members[size++] = p;
       const y = (p / width) | 0,
         x = p - y * width;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-      forEachNeighbor(p, (q) => {
-        if (fill[q] && !shapeId[q]) {
-          shapeId[q] = id;
-          stack[top++] = q;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      for (let ny = y - 1; ny <= y + 1; ny++) {
+        if (ny < 0 || ny >= height) continue;
+        for (let nx = x - 1; nx <= x + 1; nx++) {
+          if (nx < 0 || nx >= width) continue;
+          const q = ny * width + nx;
+          if (fill[q] && !shapeId[q]) {
+            shapeId[q] = id;
+            stack[top++] = q;
+          }
         }
-      });
+      }
     }
 
     const w = maxX - minX + 1,
       h = maxY - minY + 1;
-    const area = members.length;
-    if (area < SHAPE.minArea || h < SHAPE.minHeight || h > SHAPE.maxHeight || w > SHAPE.maxWidth)
+    if (size < SHAPE.minArea || h < SHAPE.minHeight || h > SHAPE.maxHeight || w > SHAPE.maxWidth)
       continue;
 
     // how much of the ring of pixels around the shape is outline
     let border = 0,
       outlined = 0;
-    for (const p of members) {
-      forEachNeighbor(p, (q) => {
-        if (shapeId[q] !== id && borderSeen[q] !== id) {
-          borderSeen[q] = id;
-          border++;
-          if (outline[q]) outlined++;
+    for (let k = 0; k < size; k++) {
+      const p = members[k];
+      const y = (p / width) | 0,
+        x = p - y * width;
+      for (let ny = y - 1; ny <= y + 1; ny++) {
+        if (ny < 0 || ny >= height) continue;
+        for (let nx = x - 1; nx <= x + 1; nx++) {
+          if (nx < 0 || nx >= width) continue;
+          const q = ny * width + nx;
+          if (shapeId[q] !== id && borderSeen[q] !== id) {
+            borderSeen[q] = id;
+            border++;
+            if (outline[q]) outlined++;
+          }
         }
-      });
+      }
     }
     if (outlined / Math.max(1, border) < SHAPE.minOutlined) continue;
 
     const pixels = new Uint8Array(w * h);
-    for (const p of members) {
+    for (let k = 0; k < size; k++) {
+      const p = members[k];
       const y = (p / width) | 0,
         x = p - y * width;
       pixels[(y - minY) * w + (x - minX)] = 1;
     }
-    shapes.push({ x: minX, y: minY, width: w, height: h, area, pixels });
+    shapes.push({ x: minX, y: minY, width: w, height: h, area: size, pixels });
   }
   return shapes;
 }
@@ -184,33 +187,57 @@ function findOutlinedShapes(fill, outline, width, height) {
 // Resizes a mask to the model's size by averaging over areas (like OpenCV's INTER_AREA):
 // each output pixel is the overlap-weighted mean of the input pixels it covers.
 // Returns values from 0 to 1, rounded to 1/255 steps as an 8-bit image would be.
+const spanCache = new Map();
+
+// For each output position, the input positions it covers and how much of each:
+// { start, overlaps } where overlaps[k] is the share of input start+k.
+function areaSpans(srcSize, dstSize) {
+  const key = srcSize + ">" + dstSize;
+  let spans = spanCache.get(key);
+  if (spans) return spans;
+  const step = srcSize / dstSize;
+  spans = [];
+  for (let d = 0; d < dstSize; d++) {
+    const from = d * step,
+      to = (d + 1) * step;
+    const start = Math.floor(from),
+      overlaps = [];
+    for (let i = start; i < Math.ceil(to) && i < srcSize; i++)
+      overlaps.push(Math.min(to, i + 1) - Math.max(from, i));
+    spans.push({ start, overlaps });
+  }
+  spanCache.set(key, spans);
+  return spans;
+}
+
 function resizeByArea(mask, srcW, srcH, dstW, dstH) {
-  const stepX = srcW / dstW,
-    stepY = srcH / dstH;
-  const averageSpan = (from, to, limit, valueAt) => {
-    let sum = 0,
-      weight = 0;
-    for (let i = Math.floor(from); i < Math.ceil(to) && i < limit; i++) {
-      const overlap = Math.min(to, i + 1) - Math.max(from, i);
-      sum += valueAt(i) * overlap;
-      weight += overlap;
-    }
-    return sum / weight;
-  };
+  const spansX = areaSpans(srcW, dstW),
+    spansY = areaSpans(srcH, dstH);
   const columns = new Float32Array(dstW * srcH); // after resizing horizontally
-  for (let y = 0; y < srcH; y++)
-    for (let x = 0; x < dstW; x++)
-      columns[y * dstW + x] = averageSpan(
-        x * stepX,
-        (x + 1) * stepX,
-        srcW,
-        (i) => mask[y * srcW + i],
-      );
+  for (let y = 0; y < srcH; y++) {
+    const row = y * srcW;
+    for (let x = 0; x < dstW; x++) {
+      const { start, overlaps } = spansX[x];
+      let sum = 0,
+        weight = 0;
+      for (let k = 0; k < overlaps.length; k++) {
+        sum += mask[row + start + k] * overlaps[k];
+        weight += overlaps[k];
+      }
+      columns[y * dstW + x] = sum / weight;
+    }
+  }
   const out = new Float32Array(dstW * dstH);
   for (let x = 0; x < dstW; x++)
     for (let y = 0; y < dstH; y++) {
-      const v = averageSpan(y * stepY, (y + 1) * stepY, srcH, (i) => columns[i * dstW + x]);
-      out[y * dstW + x] = Math.round(255 * v) / 255;
+      const { start, overlaps } = spansY[y];
+      let sum = 0,
+        weight = 0;
+      for (let k = 0; k < overlaps.length; k++) {
+        sum += columns[(start + k) * dstW + x] * overlaps[k];
+        weight += overlaps[k];
+      }
+      out[y * dstW + x] = Math.round(255 * (sum / weight)) / 255;
     }
   return out;
 }
