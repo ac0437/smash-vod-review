@@ -42,6 +42,10 @@ Ctrl+Z undoes, **Clear frame** removes everything on the current frame, and Esc 
 
 Drawings belong to the frame they were drawn on. They show whenever you're paused on that frame, and during playback they appear for about a second as the video passes that moment. Each drawn moment gets a yellow dot on the timeline; click it to jump there. Drawings are saved with the video's scan in your browser.
 
+### Exporting a highlight video
+
+**Export clips** (next to Copy my tags) makes one video of every hit by the player you pick, or by both. Each clip runs from a few seconds before the hit to a little after (2 s and 1 s by default). Clips that overlap are merged so combos play through once, and each clip can carry a label like "Ike hits Sora 24.2% → 28.5%". The video is recorded in real time with sound, so a 2-minute reel takes about 2 minutes; keep the tab in front. It saves as MP4 in recent Chrome and Edge, otherwise WebM.
+
 ### Characters
 
 Characters are recognized from their HUD portrait. The app knows Sora and Kazuya out of the box. For any other character, type the name once in the player box and the app remembers that portrait in your browser for future scans.
@@ -76,6 +80,7 @@ The scripts load in this order (see the bottom of `index.html`). Each one starts
 | `js/review.js` | Shows a match: hit list, timeline, stats and playback |
 | `js/scan.js` | Scans a whole video, showing hits as they're found |
 | `js/drawing.js` | Drawing on the video: tools, toolbar, drawings tied to frames, laser |
+| `js/export.js` | Export clips: picks the moments around each hit and records them into one video |
 | `js/hud-setup.js` | The "Set HUD position" screen |
 | `js/main.js` | Connects the buttons and keyboard shortcuts, and starts the app |
 

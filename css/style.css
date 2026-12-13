@@ -204,6 +204,42 @@ textarea {
   background: #000;
 }
 
+/* clip export form */
+.export-form {
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.export-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.export-fields input[type="number"] {
+  width: 60px;
+  padding: 3px 6px;
+}
+.export-fields select {
+  padding: 3px 6px;
+}
+.export-fields .check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+a.btn {
+  text-decoration: none;
+  display: inline-block;
+  line-height: 1.45;
+}
+a.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
 /* ---------- page layout ---------- */
 .layout {
   display: grid;
