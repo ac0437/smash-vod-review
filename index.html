@@ -40,6 +40,7 @@
       <div class="video-column">
         <div class="stage" id="stage">
           <video id="video" controls playsinline></video>
+          <canvas id="draw-canvas" aria-label="Drawings on the video"></canvas>
           <canvas
             id="hud-canvas"
             hidden
@@ -56,6 +57,8 @@
           </div>
         </div>
 
+        <div class="draw-toolbar" id="draw-toolbar" hidden></div>
+
         <div class="panel">
           <div class="controls">
             <button id="step-back" title="Back one frame (,)">&lt; frame</button>
@@ -65,6 +68,7 @@
             <button data-rate="1" class="on">1×</button>
             <button id="prev-hit" title="Previous hit ([)">&#8592; hit</button>
             <button id="next-hit" title="Next hit (])">hit &#8594;</button>
+            <button id="draw-toggle" title="Draw on the video">Draw</button>
             <span class="clock" id="clock">0:00.0</span>
           </div>
           <div class="controls settings">
@@ -112,6 +116,7 @@
     <!-- the page -->
     <script src="js/storage.js"></script>
     <script src="js/review.js"></script>
+    <script src="js/drawing.js"></script>
     <script src="js/scan.js"></script>
     <script src="js/hud-setup.js"></script>
     <script src="js/main.js"></script>

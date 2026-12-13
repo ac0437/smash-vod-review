@@ -65,6 +65,7 @@ function showMatch(id) {
   $("match-picker").value = id;
   $("left-name").value = match.players[0];
   $("right-name").value = match.players[1];
+  loadDrawings(match);
   renderAll();
 }
 
@@ -191,11 +192,25 @@ function renderTrack() {
     tick.dataset.id = e.id;
     track.appendChild(tick);
   }
+  // a marker above the line for each moment with drawings on it
+  for (const frame of app.match ? drawnFrames() : []) {
+    const mark = document.createElement("div");
+    mark.className = "tick drawn";
+    mark.title = "Drawing at " + formatTime(frame / fps());
+    mark.style.left = (frame / fps() / duration) * 100 + "%";
+    mark.onclick = (event) => {
+      event.stopPropagation();
+      video.pause();
+      video.currentTime = (frame + 0.5) / fps();
+    };
+    track.appendChild(mark);
+  }
   const [left, right] = app.match ? app.match.players : PLACEHOLDER_NAMES;
   $("legend").innerHTML =
     `<span><i class="dot side-left"></i>Hit by <b>${escapeHtml(left)}</b> (left side)</span>` +
     `<span><i class="dot side-right"></i>Hit by <b>${escapeHtml(right)}</b> (right side)</span>` +
-    `<span><i class="dot stock"></i>Stock lost</span>`;
+    `<span><i class="dot stock"></i>Stock lost</span>` +
+    `<span><i class="dot drawn"></i>Drawing</span>`;
 }
 
 // ---------- stats ----------

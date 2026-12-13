@@ -98,6 +98,7 @@ $("step-back").onclick = () => stepFrames(-1);
 $("step-forward").onclick = () => stepFrames(1);
 $("prev-hit").onclick = () => jumpToEvent(-1);
 $("next-hit").onclick = () => jumpToEvent(1);
+$("draw-toggle").onclick = () => setDrawing(!drawing.active);
 document.querySelectorAll("[data-rate]").forEach((button) => {
   button.onclick = () => {
     video.playbackRate = +button.dataset.rate;
@@ -118,6 +119,10 @@ video.addEventListener("loadedmetadata", renderTrack);
 
 document.addEventListener("keydown", (event) => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) return;
+  if (handleDrawingKey(event)) {
+    event.preventDefault();
+    return;
+  }
   const actions = {
     " ": () => (video.paused ? video.play() : video.pause()),
     ",": () => stepFrames(-1),

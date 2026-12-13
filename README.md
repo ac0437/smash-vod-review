@@ -24,6 +24,24 @@ The app first looks for the percent counters where they sit in a normal full-scr
 
 The app remembers the position for the next video of the same size. You can open **Set HUD position** any time to check or change it.
 
+### Drawing on the video
+
+Click **Draw** to open the drawing toolbar (the video pauses). Tools, with their keys:
+
+| Tool | Key | |
+| --- | --- | --- |
+| Select | V | click a shape to select it, drag to move, Delete to remove; picking a color recolors it |
+| Pen | P | freehand |
+| Laser | K | a glowing trail that fades on its own and isn't saved |
+| Rectangle, Diamond, Circle | R, D, O | drag to size |
+| Arrow, Line | A, L | drag from start to end |
+| Text | T | click, type, Enter (Shift+Enter for a new line) |
+| Eraser | E | click or swipe over shapes |
+
+Ctrl+Z undoes, **Clear frame** removes everything on the current frame, and Esc or **Done** closes the toolbar.
+
+Drawings belong to the frame they were drawn on. They show whenever you're paused on that frame, and during playback they appear for about a second as the video passes that moment. Each drawn moment gets a yellow dot on the timeline; click it to jump there. Drawings are saved with the video's scan in your browser.
+
 ### Characters
 
 Characters are recognized from their HUD portrait. The app knows Sora and Kazuya out of the box. For any other character, type the name once in the player box and the app remembers that portrait in your browser for future scans.
@@ -57,6 +75,7 @@ The scripts load in this order (see the bottom of `index.html`). Each one starts
 | `js/storage.js` | Saved scans, move tags, named portraits and the last HUD position, in the browser's local storage |
 | `js/review.js` | Shows a match: hit list, timeline, stats and playback |
 | `js/scan.js` | Scans a whole video, showing hits as they're found |
+| `js/drawing.js` | Drawing on the video: tools, toolbar, drawings tied to frames, laser |
 | `js/hud-setup.js` | The "Set HUD position" screen |
 | `js/main.js` | Connects the buttons and keyboard shortcuts, and starts the app |
 
